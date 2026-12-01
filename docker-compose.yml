@@ -1,0 +1,135 @@
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.17
+    container_name: minigrid-etcd
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd0
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd:2380
+      - --initial-cluster=etcd0=http://etcd:2380
+      - --initial-cluster-state=new
+    ports:
+      - "2379:2379"
+    healthcheck:
+      test: ["CMD", "etcdctl", "--endpoints=http://127.0.0.1:2379", "endpoint", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: minigrid-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  coordinator-1:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.coordinator
+    container_name: minigrid-coordinator-1
+    depends_on:
+      etcd:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command:
+      - --id=coord-1
+      - --grpc-addr=:50051
+      - --advertise-addr=coordinator-1:50051
+      - --etcd=etcd:2379
+      - --amqp=amqp://guest:guest@rabbitmq:5672/
+      - --election-ttl=6
+    ports:
+      - "50051:50051"
+    cpus: 0.50
+    mem_limit: 256m
+
+  coordinator-2:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.coordinator
+    container_name: minigrid-coordinator-2
+    depends_on:
+      etcd:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command:
+      - --id=coord-2
+      - --grpc-addr=:50052
+      - --advertise-addr=coordinator-2:50052
+      - --etcd=etcd:2379
+      - --amqp=amqp://guest:guest@rabbitmq:5672/
+      - --election-ttl=6
+    ports:
+      - "50052:50052"
+    cpus: 0.50
+    mem_limit: 256m
+
+  worker-amd64:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.worker
+    platform: linux/amd64
+    container_name: minigrid-worker-amd64
+    depends_on:
+      etcd:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command:
+      - --id=worker-amd64
+      - --arch=amd64
+      - --virt-type=container
+      - --vm-runtime=python3-vm
+      - --caps=portable,legacy_cli
+      - --etcd=etcd:2379
+      - --amqp=amqp://guest:guest@rabbitmq:5672/
+    cpus: 0.50
+    mem_limit: 256m
+
+  worker-arm64:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.worker
+    platform: linux/arm64
+    container_name: minigrid-worker-arm64
+    depends_on:
+      etcd:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command:
+      - --id=worker-arm64
+      - --arch=arm64
+      - --virt-type=container
+      - --vm-runtime=python3-vm
+      - --caps=portable,legacy_cli
+      - --etcd=etcd:2379
+      - --amqp=amqp://guest:guest@rabbitmq:5672/
+    cpus: 0.50
+    mem_limit: 256m
+
+  monitor:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.monitor
+    container_name: minigrid-monitor
+    depends_on:
+      - coordinator-1
+      - coordinator-2
+    command:
+      - --coordinators=coordinator-1:50051,coordinator-2:50052
+      - --status-interval=15s
+    cpus: 0.25
+    mem_limit: 128m

@@ -1,0 +1,175 @@
+syntax = "proto3";
+
+package minigrid.v1;
+
+option go_package = "minigrid/gen/minigridpb;minigridpb";
+
+// TaskType defines the execution runtime / virtualization target required.
+enum TaskType {
+  TASK_TYPE_UNSPECIFIED = 0;
+  // Portable weak-mobility code (runs on any container arch or process-vm).
+  TASK_TYPE_PORTABLE = 1;
+  // Java source code compiled & executed inside a JVM process virtual machine.
+  TASK_TYPE_JVM = 2;
+  // Legacy CLI binary wrapped by the MiniGrid Legacy CLI Wrapper (e.g. gzip, sha256sum).
+  TASK_TYPE_LEGACY_CLI = 3;
+}
+
+// TaskStatus represents the lifecycle states of a distributed task.
+enum TaskStatus {
+  TASK_STATUS_UNSPECIFIED = 0;
+  TASK_STATUS_RECEIVED = 1;
+  TASK_STATUS_QUEUED = 2;
+  TASK_STATUS_RUNNING = 3;
+  TASK_STATUS_CHECKPOINTED = 4;
+  TASK_STATUS_MIGRATED = 5;
+  TASK_STATUS_COMPLETED = 6;
+  TASK_STATUS_FAILED = 7;
+}
+
+message SubmitTaskRequest {
+  string name = 1;
+  TaskType type = 2;
+  // Source code (for PORTABLE or JVM) or legacy command name (e.g. "gzip", "sha256sum").
+  string code = 3;
+  // Input payload accompanying the mobile code.
+  bytes input_data = 4;
+  // Optional arguments or parameters (e.g. "steps=10", "step_delay_ms=700", "-d").
+  map<string, string> params = 5;
+  // Optional preferred target architecture/virt for testing heterogeneity (empty = any).
+  string target_hint = 6;
+}
+
+message SubmitTaskResponse {
+  string task_id = 1;
+  TaskStatus status = 2;
+  string coordinator_id = 3;
+  string message = 4;
+}
+
+message GetTaskStatusRequest {
+  string task_id = 1;
+}
+
+message CheckpointInfo {
+  int32 step = 1;
+  int32 total_steps = 2;
+  string state_json = 3;
+  string saved_by_worker = 4;
+  int64 timestamp_unix = 5;
+}
+
+message GetTaskStatusResponse {
+  string task_id = 1;
+  string name = 2;
+  TaskType type = 3;
+  TaskStatus status = 4;
+  string worker_id = 5;
+  string worker_arch = 6;
+  string worker_virt = 7;
+  int32 attempt = 8;
+  CheckpointInfo checkpoint = 9;
+  string error_message = 10;
+  int64 updated_at_unix = 11;
+}
+
+message GetTaskResultRequest {
+  string task_id = 1;
+}
+
+message GetTaskResultResponse {
+  string task_id = 1;
+  TaskStatus status = 2;
+  bytes output_data = 3;
+  string summary = 4;
+  string executed_by_worker = 5;
+  string worker_arch = 6;
+  string worker_virt = 7;
+  int32 migrations_count = 8;
+  int64 execution_ms = 9;
+  string error_message = 10;
+}
+
+message WatchTaskRequest {
+  string task_id = 1;
+}
+
+message SubscribeEventsRequest {
+  string task_id_filter = 1; // Empty means all tasks
+}
+
+message TaskEvent {
+  string event_id = 1;
+  string task_id = 2;
+  TaskStatus status = 3;
+  string worker_id = 4;
+  string worker_arch = 5;
+  string worker_virt = 6;
+  int32 step = 7;
+  int32 total_steps = 8;
+  string message = 9;
+  int64 timestamp_unix = 10;
+  bytes output_data = 11;
+}
+
+message WorkerInfo {
+  string id = 1;
+  string arch = 2;
+  string virt_type = 3;
+  string vm_runtime = 4;
+  repeated string capabilities = 5;
+  string address = 6;
+  int32 max_tasks = 7;
+  int32 active_tasks = 8;
+  double load_percent = 9;
+  int64 registered_at_unix = 10;
+  int64 last_heartbeat_unix = 11;
+}
+
+message ListWorkersRequest {}
+
+message ListWorkersResponse {
+  repeated WorkerInfo workers = 1;
+}
+
+message AuditLogEntry {
+  string method = 1;
+  string origin = 2;
+  int64 duration_us = 3;
+  string status = 4;
+  string coordinator_id = 5;
+  int64 timestamp_unix = 6;
+}
+
+message GetClusterStatusRequest {}
+
+message GetClusterStatusResponse {
+  string coordinator_id = 1;
+  string leader_id = 2;
+  string leader_addr = 3;
+  bool is_leader = 4;
+  repeated WorkerInfo workers = 5;
+  repeated AuditLogEntry recent_audit_logs = 6;
+}
+
+message TriggerMigrationRequest {
+  string worker_id = 1;
+  string reason = 2;
+}
+
+message TriggerMigrationResponse {
+  bool accepted = 1;
+  string message = 2;
+}
+
+// MiniGridService exposes uniform location-transparent RPC operations to clients.
+service MiniGridService {
+  rpc SubmitTask(SubmitTaskRequest) returns (SubmitTaskResponse);
+  rpc GetTaskStatus(GetTaskStatusRequest) returns (GetTaskStatusResponse);
+  rpc GetTaskResult(GetTaskResultRequest) returns (GetTaskResultResponse);
+  rpc WatchTask(WatchTaskRequest) returns (stream TaskEvent);
+  rpc SubscribeAllEvents(SubscribeEventsRequest) returns (stream TaskEvent);
+  rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+  rpc GetClusterStatus(GetClusterStatusRequest) returns (GetClusterStatusResponse);
+  rpc TriggerMigration(TriggerMigrationRequest) returns (TriggerMigrationResponse);
+}
